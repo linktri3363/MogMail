@@ -17,20 +17,70 @@ A Windower 4 addon for FFXI that sends push notifications to your phone, using t
 
 ## Setup
 
-1. Install **ntfy** on your phone (App Store or Google Play).
-2. In the app, subscribe to a topic with a long, random name. **Treat it like a password.** Anyone who knows the name can read your alerts, and send you fake ones.
-3. Put this folder in `Windower\addons` and make sure it is named `MogMail`.
-4. In game:
+It takes about five minutes. You need your phone and your PC.
+
+### Part 1: On your phone
+
+1. Install the free **ntfy** app from the App Store or Google Play. You don't need an account.
+2. Open it. If it asks to send you notifications, tap **Allow**.
+3. Make up a topic name. This is the private channel your alerts travel on.
+   - Make it long and random, like `mogmail-` followed by 15 or more random letters and numbers.
+   - Use only letters, numbers, `-` and `_`, with no spaces. The limit is 64 characters.
+   - **Treat it like a password.** Anyone who knows it can read your alerts and send you fake ones. Don't share it or copy one from someone else.
+4. In ntfy, tap the **+** button, type your topic name, and subscribe. Leave the server setting alone.
+
+### Part 2: On your PC
+
+1. Get the addon, either way:
+   - **GitHub Desktop:** clone this repo into your `Windower\addons` folder.
+   - **Zip:** click **Code > Download ZIP** on this page and unzip it into `Windower\addons`.
+2. Make sure the folder is named `MogMail` (a zip will name it `MogMail-main`, so rename it). You should have `Windower\addons\MogMail\mogmail.lua`.
+
+### Part 3: In game
+
+1. Log in to a character and load the addon:
+   ```
+   //lua load mogmail
+   ```
+2. Enter the **exact same** topic name you used on your phone. Capital letters matter.
+   ```
+   //mm topic your-topic-name
+   ```
+3. Send yourself a test:
+   ```
+   //mm test
+   ```
+   Chat should say "Test sent, kupo!" and your phone should get an alert.
+
+You only set the topic once. All alert types start turned on.
+
+### Part 4: Load it every time (optional)
+
+Add this line to `Windower\scripts\init.txt`:
 
 ```
-//lua load mogmail
-//mm topic your-long-random-name
-//mm test
+lua load mogmail
 ```
 
-Your topic is saved by itself in `data\topic.txt`. You can also create that file by hand with just the topic name in it, then reload the addon.
+### Setting the topic by hand
 
-To load it every time, add `lua load mogmail` to `Windower\scripts\init.txt`.
+MogMail saves your topic by itself in `data\topic.txt`. If you'd rather not type it in game, create that file with just the topic name in it, then run `//lua reload mogmail`.
+
+### If the test doesn't arrive
+
+| What you see | What to try |
+|---|---|
+| Chat says "Test sent" but your phone gets nothing | Compare the name in ntfy with `//mm topic show`; they must match exactly. Then check that notifications are allowed for ntfy and that Focus or Do Not Disturb is off. |
+| Chat says "an alert did not go out" | The reason is in the message. Check your internet connection, and that your firewall isn't blocking the game. |
+| "Set your topic first" | Run `//mm topic your-topic-name`. |
+| `//mm` does something else | Another addon, such as MountMuzzle, uses `//mm`. Use `//mogmail` instead. |
+| Nothing happens at all | Check the folder name from Part 2, then load the addon again. |
+
+## Using it
+
+- Before you step away, type `//mm spot` to get an alert if you're moved from where you're standing.
+- Use `//mm watch <text>` to get an alert when certain text appears in chat, such as `//mm watch treasure chest`.
+- When you're back at the keyboard, `//mm off` stops the alerts. `//mm on` starts them again.
 
 ## Commands
 
