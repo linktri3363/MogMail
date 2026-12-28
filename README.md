@@ -2,7 +2,7 @@
 
 *Kupo! You've got mail.*
 
-A Windower 4 addon for FFXI that sends push notifications to your phone, using the free [ntfy](https://ntfy.sh) app.
+A Windower 4 addon for FFXI that sends push notifications to your phone, using the free [ntfy](https://ntfy.sh) app. You can answer tells from your phone, too.
 
 ## What it can tell you
 
@@ -76,6 +76,53 @@ MogMail saves your topic by itself in `data\topic.txt`. If you'd rather not type
 | `//mm` does something else | Another addon, such as MountMuzzle, uses `//mm`. Use `//mogmail` instead. |
 | Nothing happens at all | Check the folder name from Part 2, then load the addon again. |
 
+## Answer tells from your phone (optional)
+
+Reply to a tell without opening the game. It's off until you turn it on.
+
+**In game:**
+
+```
+//mm replies on
+```
+
+**On iPhone:** the ntfy app can't send messages, so you make a small shortcut once.
+
+1. Open Apple's **Shortcuts** app and tap **+**.
+2. Name the shortcut exactly `MogMail Reply`.
+3. Add the action **Dictate Text**. (To type instead of talk, use **Ask for Input**.)
+4. Add the action **Get Contents of URL**, and set the URL to `https://ntfy.sh`
+5. Open that action's options and set:
+   - **Method:** POST
+   - **Request Body:** JSON
+6. Add two **Text** fields:
+
+   | Key | Text |
+   |---|---|
+   | `topic` | your topic name |
+   | `message` | the **Shortcut Input** variable, then `: ` (a colon and a space), then the **Dictated Text** variable |
+
+7. Save it. Your phone will ask for permission the first time it runs.
+
+Now tap a tell alert. The shortcut opens, you speak, and your answer goes to the person who sent that tell.
+
+**On Android:** open the topic in the ntfy app and send a message from there. Leave the title empty. Then run `//mm tap off`, because tapping to reply only works on iPhone.
+
+**Who gets the reply**
+
+- Tapping an alert answers the person in that alert.
+- A message with no name goes to the last person who sent you a tell.
+- To pick someone, start with their name: `Bob: on my way` or `@Bob on my way`.
+- If two people messaged you close together and you didn't use a name, MogMail doesn't guess. It asks you for one.
+
+**What it will and won't do**
+
+- It only sends tells, and only to people who sent that character a tell in the last 30 minutes. It never runs commands.
+- You get a quiet alert when a reply is sent, and a louder one if it couldn't be.
+- Emoji are removed, and long replies are split into up to three tells.
+- Replies use the same topic as your alerts. **Anyone who knows your topic name could send tells as you** to those people, so keep it private. If it gets out, change it with `//mm topic`.
+- `//mm off` stops replies too.
+
 ## Using it
 
 - Before you step away, type `//mm spot` to get an alert if you're moved from where you're standing.
@@ -98,6 +145,8 @@ Use `//mm` or `//mogmail`.
 | `//mm range <yalms>` | How far you can drift from your spot (default 10) |
 | `//mm watch <text>` | Alert when chat contains this text |
 | `//mm unwatch <text>` / `all` | Stop watching for it |
+| `//mm replies on` / `off` | Answer tells from your phone (off by default) |
+| `//mm tap on` / `off` | Tapping a tell alert opens the iPhone shortcut (on by default) |
 | `//mm cooldown <seconds>` | Repeats inside this window arrive as one alert (default 15) |
 | `//mm status` | Show your settings |
 
@@ -106,7 +155,7 @@ Use `//mm` or `//mogmail`.
 - **It can't report a crash or disconnect.** The addon stops when the game does.
 - Your spot is forgotten when you zone or log out.
 - Settings and the topic are shared by all your characters. Each alert's title says which character it came from.
-- Alerts are sent in the background, so the game doesn't wait on the network. The one exception is looking up ntfy's address, which happens when the addon loads and again if a send fails.
+- Alerts are sent in the background, so the game doesn't wait on the network. The one exception is looking up ntfy's address, which happens when the addon loads and, if a connection failed, the next time you zone.
 - Alerts travel encrypted, but the addon doesn't check the server's certificate, and ntfy.sh can see what you send. Don't rely on it for anything secret.
 - ntfy.sh limits how many free alerts you can send. If you hit the limit, MogMail says so in chat.
 - MountMuzzle also uses `//mm`. If you run both, use `//mogmail` instead.

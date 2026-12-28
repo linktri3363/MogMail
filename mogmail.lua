@@ -1,6 +1,6 @@
 _addon.name = 'MogMail'
 _addon.author = 'Linktri'
-_addon.version = '1.0.0'
+_addon.version = '1.1.0'
 _addon.commands = {'mogmail', 'mm'}
 
 require('chat')
@@ -8,6 +8,7 @@ local config = require('config')
 local res = require('resources')
 local socket = require('socket')
 local net = require('net')
+local stream = require('stream')
 
 local defaults = {
     enabled = true,
@@ -21,6 +22,8 @@ local defaults = {
         moved = true,
         watch = true,
     },
+    replies = false, -- answer tells from your phone
+    tap = true,      -- tapping a tell alert opens the iPhone shortcut
     words = '',     -- watch words, separated by |
 }
 local settings = config.load(defaults)
@@ -30,6 +33,16 @@ local TELL_LOG_MODE = 12   -- 'incoming text' event
 local MAX_LINES = 10
 local MAX_LINE_BYTES = 300
 
+-- Replies
+local SHORTCUT = 'shortcuts://run-shortcut?name=MogMail%20Reply'
+local RECENT = 30 * 60      -- seconds after a tell that you can still answer it
+local MAX_AGE = 5 * 60      -- replies older than this are not sent
+local UNCLEAR = 60          -- tells from two people this close together need a name
+local TELL_BYTES = 110      -- longest piece sent as one tell
+local MAX_PIECES = 3
+local MAX_WAITING = 5
+local TELL_GAP = 1.5        -- seconds between tells
+
 local KINDS = {
     {name = 'tell',   label = 'Tells',         priority = 4, tags = 'speech_balloon'},
     {name = 'death',  label = 'Death',         priority = 5, tags = 'skull'},
@@ -38,6 +51,8 @@ local KINDS = {
     {name = 'moved',  label = 'Moved',         priority = 4, tags = 'round_pushpin'},
     {name = 'watch',  label = 'Watch words',   priority = 4, tags = 'eyes'},
 }
+local REPLY_OK = {priority = 2, tags = 'outbox_tray'}
+local REPLY_BAD = {priority = 4, tags = 'warning'}
 local kinds = {}
 for _, kind in ipairs(KINDS) do
     kinds[kind.name] = kind
@@ -136,7 +151,8 @@ end
 
 -------------------------------------------------------------------- alerts
 
-local function deliver(kind, lines, extra, test)
+local function deliver(kind, lines, extra, options)
+    options = options or {}
     local player = windower.ffxi.get_player()
     if extra > 0 then
         lines[#lines + 1] = '...and ' .. extra .. ' more.'
@@ -147,7 +163,8 @@ local function deliver(kind, lines, extra, test)
         body = 'Kupo! ' .. table.concat(lines, '\n'),
         priority = kind.priority,
         tags = kind.tags,
-        test = test,
+        click = options.click,
+        test = options.test,
     })
     if not queued then
         say('Kupo... too many alerts are waiting, so one was dropped.')
@@ -155,15 +172,18 @@ local function deliver(kind, lines, extra, test)
 end
 
 -- Repeats with the same key are held until the cooldown ends, then combined.
-local function alert(name, text, key)
+local function alert(name, text, key, from)
     if not settings.enabled or not settings.alerts[name] or topic == '' then
         return
     end
     key = key or name
     local held = pending[key]
     if not held then
-        held = {kind = kinds[name], lines = {}, extra = 0}
+        held = {kind = kinds[name], lines = {}, extra = 0, from = from}
         pending[key] = held
+    elseif held.from ~= from then
+        held.from = nil -- more than one person, so a reply needs a name
+        held.mixed = true
     end
     if #held.lines < MAX_LINES then
         held.lines[#held.lines + 1] = shorten(text, MAX_LINE_BYTES)
@@ -177,9 +197,192 @@ local function flush(now)
         if not last_sent[key] or now - last_sent[key] >= settings.cooldown then
             last_sent[key] = now
             pending[key] = nil
-            deliver(held.kind, held.lines, held.extra)
+            local click
+            if settings.replies and settings.tap and held.kind == kinds.tell then
+                click = SHORTCUT .. '&input=text&text=' .. (not held.mixed and held.from or '')
+            end
+            deliver(held.kind, held.lines, held.extra, {click = click})
         end
     end
+end
+
+------------------------------------------------------------------- replies
+-- Every character running MogMail reads the same topic. MogMail's own tell
+-- alerts show which character each person messaged, so only that one answers.
+-- A reply can only ever become a /tell to someone who really sent this
+-- character a tell. It is never run as a command.
+
+local recent = {}    -- people who sent this character a tell: lower name -> {name, time}
+local routes = {}    -- lower name -> character they messaged
+local newest         -- {name, char, time, unclear}: the last tell alert on the topic
+local outbox = {}
+local next_tell = 0
+
+local PLAIN = {
+    ['\226\128\152'] = "'", ['\226\128\153'] = "'", ['\226\128\156'] = '"', ['\226\128\157'] = '"',
+    ['\226\128\147'] = '-', ['\226\128\148'] = '-', ['\226\128\166'] = '...', ['\194\160'] = ' ',
+}
+
+-- Phone text to something FFXI chat can show: no emoji, line breaks or <t>-style tags.
+local function tidy(text)
+    text = text:gsub('\226\128[\128-\191]', PLAIN):gsub('\194\160', ' ')
+    text = text:gsub('[\240-\247][\128-\191]*', ''):gsub('\239\184[\128-\143]', '')
+    text = text:gsub('[%c\127]+', ' '):gsub('<([%w_]+)>', '(%1)')
+    return (text:gsub('%s+', ' '):gsub('^ ', ''):gsub(' $', ''))
+end
+
+-- Splits at spaces, never inside a character.
+local function pieces(text)
+    local out = {}
+    while #text > TELL_BYTES do
+        local cut = text:sub(1, TELL_BYTES + 1):match('^.*() ')
+        if not cut or cut < TELL_BYTES / 2 then
+            cut = TELL_BYTES + 1
+            while text:byte(cut) >= 128 and text:byte(cut) < 192 do
+                cut = cut - 1
+            end
+        end
+        out[#out + 1] = text:sub(1, cut - 1)
+        text = text:sub(cut):gsub('^ ', '')
+    end
+    out[#out + 1] = text
+    return out
+end
+
+local function refuse(text)
+    say('Reply not sent. ' .. text)
+    deliver(REPLY_BAD, {'Reply not sent. ' .. text}, 0)
+end
+
+local function note_tells(event, char)
+    local names, last = {}, nil
+    for line in (event.message:gsub('^Kupo! ', '') .. '\n'):gmatch('([^\n]*)\n') do
+        local name = line:match('^Tell from (%a+): ')
+        if name then
+            routes[name:lower()] = char
+            names[name:lower()] = true
+            last = name
+        end
+    end
+    if not last then
+        return
+    end
+    names[last:lower()] = nil
+    local other = newest and newest.name:lower() ~= last:lower()
+    newest = {
+        name = last,
+        char = char,
+        time = event.time,
+        other_time = other and newest.time or (newest and newest.other_time),
+        mixed = next(names) ~= nil,
+    }
+end
+
+local function on_message(event)
+    local title, message = event.title, event.message
+    if type(message) ~= 'string' then
+        return
+    end
+    if title then
+        -- Only MogMail's own alerts have a title. Replies don't.
+        local char = title:match('^MogMail %- (%a+)$')
+        if char then
+            note_tells(event, char)
+        end
+        return
+    end
+
+    local player = windower.ffxi.get_player()
+    if not player or not newest then
+        if player then
+            say('Got a reply from your phone, but no tell alert to match it to.')
+        end
+        return
+    end
+
+    -- "Name: text" or "@Name text" picks the person. ": text" means no name.
+    local name, text = message:match('^%s*@(%a+)[:,]?%s+(.+)$')
+    if not name then
+        name, text = message:match('^%s*(%a+):%s+(.+)$')
+    end
+    if not name then
+        text = message:gsub('^%s*:%s*', '')
+    end
+    local char = name and routes[name:lower()] or newest.char
+    if char ~= player.name then
+        return -- another character's MogMail handles this one
+    end
+
+    if event.age > MAX_AGE then
+        refuse('It took too long to arrive.')
+        return
+    end
+    if not name then
+        if newest.mixed or (newest.other_time and event.time - newest.other_time < UNCLEAR) then
+            refuse('More than one person messaged you. Start with a name, like "' .. newest.name .. ': hello".')
+            return
+        end
+        name = newest.name
+    end
+    local person = recent[name:lower()]
+    if not person or socket.gettime() - person.time > RECENT then
+        refuse(name .. ' has not sent ' .. player.name .. ' a tell in the last 30 minutes.')
+        return
+    end
+    text = tidy(text)
+    if text == '' then
+        refuse('There was no text FFXI can show.')
+        return
+    end
+    local parts = pieces(text)
+    if #parts > MAX_PIECES then
+        refuse('It is too long. Keep it under about 300 letters.')
+    elseif #outbox >= MAX_WAITING then
+        refuse('Too many replies are waiting.')
+    else
+        outbox[#outbox + 1] = {
+            name = person.name, text = text, parts = parts, sent = 0,
+            expires = socket.gettime() + 60,
+        }
+    end
+end
+
+local replies = stream.new(sender, on_message)
+
+local function forget_replies()
+    replies:reset()
+    recent, routes, newest, outbox = {}, {}, nil, {}
+end
+
+local function send_replies(now)
+    local job = outbox[1]
+    if not job or now < next_tell then
+        return
+    end
+    if job.failed then
+        table.remove(outbox, 1)
+        refuse(job.name .. ' is offline or changing areas.')
+    elseif job.sent == #job.parts then
+        table.remove(outbox, 1)
+        deliver(REPLY_OK, {'Sent to ' .. job.name .. ': ' .. shorten(job.text, MAX_LINE_BYTES)}, 0)
+    elseif not windower.ffxi.get_mob_by_target('me') then -- zoning
+        if now > job.expires then
+            table.remove(outbox, 1)
+            refuse('Your character was not ready.')
+        end
+    else
+        job.sent = job.sent + 1
+        if job.sent == 1 then
+            say('Sending your phone reply to ' .. job.name .. '.')
+        end
+        windower.chat.input(windower.to_shift_jis('/tell ' .. job.name .. ' ' .. job.parts[job.sent]))
+        -- After the last piece, wait a little longer to see if the game rejects it.
+        next_tell = now + (job.sent == #job.parts and 3 or TELL_GAP)
+    end
+end
+
+local function replies_on()
+    return settings.replies and settings.enabled and topic ~= ''
 end
 
 local function position()
@@ -210,7 +413,10 @@ end
 
 windower.register_event('chat message', function(message, name, mode, is_gm)
     if mode == TELL_MODE then
-        alert('tell', ('Tell from %s%s: %s'):format(is_gm and '[GM] ' or '', name, clean(message)))
+        if not is_gm and name:match('^%a+$') then
+            recent[name:lower()] = {name = name, time = socket.gettime()}
+        end
+        alert('tell', ('Tell from %s%s: %s'):format(is_gm and '[GM] ' or '', name, clean(message)), nil, name)
     end
 end)
 
@@ -233,11 +439,17 @@ windower.register_event('zone change', function(new, old)
         return
     end
     spot = nil
+    if sender.stale then
+        sender:resolve() -- hidden by the loading screen
+    end
     local zone = res.zones[new]
     alert('zone', 'You are now in ' .. (zone and zone.en or 'a new zone') .. '.')
 end)
 
 windower.register_event('incoming text', function(original, modified, mode)
+    if outbox[1] and outbox[1].sent > 0 and original:lower():find('tell was not received', 1, true) then
+        outbox[1].failed = true
+    end
     if #words == 0 or not settings.enabled or not settings.alerts.watch then
         return
     end
@@ -263,16 +475,24 @@ windower.register_event('prerender', function()
         next_check = now + 0.5
         check_spot()
         flush(now)
+        send_replies(now)
     end
     sender:tick(now)
+    if replies_on() then
+        replies:tick(now, topic)
+    elseif replies.topic then
+        forget_replies()
+    end
 end)
 
 windower.register_event('logout', function()
     spot = nil
+    forget_replies()
 end)
 
 windower.register_event('unload', function()
     sender:close()
+    replies:close()
 end)
 
 ------------------------------------------------------------------ commands
@@ -294,6 +514,8 @@ function commands.help()
         'range <yalms> - how far you can drift from your spot',
         'watch <text> - alert when chat contains this text',
         'unwatch <text> | unwatch all - remove watch words',
+        'replies on/off - answer tells from your phone (setup is in the README)',
+        'tap on/off - tapping a tell alert opens the iPhone shortcut',
         'cooldown <seconds> - combine repeats inside this window',
         'status - show your settings',
     }) do
@@ -309,6 +531,8 @@ function commands.status()
     end
     windower.add_to_chat(207, ('  Spot: %s, range %d yalms. Cooldown: %d seconds.'):format(
         spot and 'marked' or 'not marked', settings.range, settings.cooldown))
+    windower.add_to_chat(207, ('  Phone replies: %s. Tap to reply: %s.'):format(
+        on_off(settings.replies), on_off(settings.tap)))
     windower.add_to_chat(207, '  Watching for: ' .. (#words > 0 and table.concat(words, ', ') or 'nothing'))
 end
 
@@ -335,7 +559,7 @@ function commands.test()
         return
     end
     say('Sending a test...')
-    deliver(kinds.zone, {'This is a test. Your mail is working!'}, 0, true)
+    deliver(kinds.zone, {'This is a test. Your mail is working!'}, 0, {test = true})
 end
 
 function commands.on()
@@ -380,6 +604,32 @@ local function set_number(key, label, low, high)
 end
 commands.range = set_number('range', 'Range', 1, 50)
 commands.cooldown = set_number('cooldown', 'Cooldown', 5, 600)
+
+function commands.replies(arg)
+    arg = arg:lower()
+    if arg == 'on' or arg == 'off' then
+        settings.replies = arg == 'on'
+        save()
+    end
+    say('Phone replies: ' .. on_off(settings.replies))
+    if settings.replies then
+        if topic == '' then
+            say('Set your topic first: //mm topic <name>')
+        elseif not settings.enabled or not settings.alerts.tell then
+            say('Replies also need alerts on (//mm on) and tell alerts on (//mm tell on).')
+        end
+    end
+end
+commands.reply = commands.replies
+
+function commands.tap(arg)
+    arg = arg:lower()
+    if arg == 'on' or arg == 'off' then
+        settings.tap = arg == 'on'
+        save()
+    end
+    say('Tap to reply: ' .. on_off(settings.tap))
+end
 
 function commands.unwatch(arg)
     local text = clean(arg):lower()

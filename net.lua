@@ -1,7 +1,8 @@
 -- MogMail: background HTTPS sender.
 -- One request at a time, advanced a little each frame with non-blocking
 -- sockets, so sending an alert never waits on the network.
--- The only blocking step is the DNS lookup, which runs once and is cached.
+-- The only blocking step is the address lookup, which runs when the addon loads
+-- and, if a connection has failed since, on the next zone change.
 
 local socket = require('socket')
 local ssl = require('ssl')
@@ -22,9 +23,11 @@ function net.new(options)
     }, net)
 end
 
--- Looks up the server address. Blocks, so call it when the addon loads.
+-- Looks up the server address. This can freeze the game for a moment, so call it
+-- only on load and while zoning.
 function net:resolve()
-    self.ip = socket.dns.toip(self.host)
+    self.ip = socket.dns.toip(self.host) or self.ip
+    self.stale = self.ip == nil
     return self.ip
 end
 
@@ -32,7 +35,7 @@ local function header(value)
     return (tostring(value):gsub('[^\32-\126]', ''))
 end
 
--- alert: {topic, title, body, priority, tags}
+-- alert: {topic, title, body, priority, tags, click}
 function net:push(alert)
     if #self.queue >= MAX_QUEUE then
         return false
@@ -49,6 +52,7 @@ function net:push(alert)
             'Priority: ' .. header(alert.priority or 3),
             'Tags: ' .. header(alert.tags or 'incoming_envelope'),
             'Content-Type: text/plain; charset=utf-8',
+            alert.click and ('Click: ' .. header(alert.click)) or 'Cache: yes',
             'Content-Length: ' .. #body,
             'Connection: close',
             '',
@@ -88,7 +92,8 @@ end
 local steps = {}
 
 function steps.start(self, job)
-    if not self.ip and not self:resolve() then
+    if not self.ip then
+        self.stale = true
         return nil, 'could not find ' .. self.host
     end
     job.conn = socket.tcp()
@@ -167,6 +172,21 @@ local function close(job)
     end
 end
 
+-- Shared with stream.lua.
+net.close_job = close
+net.waiting = waiting
+
+function net.step(self, job)
+    local called, ok, err = pcall(steps[job.step], self, job)
+    if not called then
+        ok, err = nil, ok
+    end
+    if not ok then
+        self.stale = true -- the address may have changed
+    end
+    return ok, err
+end
+
 function net:finish(ok, message)
     local job = table.remove(self.queue, 1)
     close(job)
@@ -185,10 +205,7 @@ function net:tick(now)
         job.deadline = now + TIMEOUT
     end
 
-    local called, ok, err = pcall(steps[job.step], self, job)
-    if not called then
-        ok, err = nil, ok
-    end
+    local ok, err = net.step(self, job)
     if ok and job.step ~= 'done' and now > job.deadline then
         ok, err = nil, 'timed out'
     end
@@ -196,7 +213,7 @@ function net:tick(now)
     if not ok then
         close(job)
         job.step = nil
-        self.ip = nil -- the address may have changed, so look it up again
+        self.stale = true
         if job.attempts >= MAX_ATTEMPTS then
             self:finish(false, tostring(err))
         end
