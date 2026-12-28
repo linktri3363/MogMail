@@ -26,7 +26,7 @@ It takes about five minutes. You need your phone and your PC.
 3. Make up a topic name. This is the private channel your alerts travel on.
    - Make it long and random, like `mogmail-` followed by 15 or more random letters and numbers.
    - Use only letters, numbers, `-` and `_`, with no spaces. The limit is 64 characters.
-   - **Treat it like a password.** Anyone who knows it can read your alerts and send you fake ones. Don't share it or copy one from someone else.
+   - **Treat it like a password.** Anyone who knows it can read your alerts, send you fake ones, and answer your recent tells as you. Don't share it or copy one from someone else.
 4. In ntfy, tap the **+** button, type your topic name, and subscribe. Leave the server setting alone.
 
 ### Part 2: On your PC
@@ -76,15 +76,11 @@ MogMail saves your topic by itself in `data\topic.txt`. If you'd rather not type
 | `//mm` does something else | Another addon, such as MountMuzzle, uses `//mm`. Use `//mogmail` instead. |
 | Nothing happens at all | Check the folder name from Part 2, then load the addon again. |
 
-## Answer tells from your phone (optional)
+## Answer tells from your phone
 
-Reply to a tell without opening the game. It's off until you turn it on.
+Reply to a tell without opening the game. This is on by default once your topic is set, and MogMail says "Listening for replies from your phone, kupo!" when it's ready. To turn it off, type `//mm replies off`.
 
-**In game:**
-
-```
-//mm replies on
-```
+If you used MogMail before version 1.1.3, it may have saved replies as off. Type `//mm replies on` once.
 
 **On iPhone:** the ntfy app can't send messages, so you make a small shortcut once.
 
@@ -147,7 +143,7 @@ Use `//mm` or `//mogmail`.
 | `//mm range <yalms>` | How far you can drift from your spot (default 10) |
 | `//mm watch <text>` | Alert when chat contains this text |
 | `//mm unwatch <text>` / `all` | Stop watching for it |
-| `//mm replies on` / `off` | Answer tells from your phone (off by default) |
+| `//mm replies on` / `off` | Answer tells from your phone (on by default) |
 | `//mm tap on` / `off` | Tapping a tell alert opens the iPhone shortcut (on by default) |
 | `//mm cooldown <seconds>` | Repeats inside this window arrive as one alert (default 15) |
 | `//mm status` | Show your settings |

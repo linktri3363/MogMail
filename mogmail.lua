@@ -1,6 +1,6 @@
 _addon.name = 'MogMail'
 _addon.author = 'Linktri'
-_addon.version = '1.1.2'
+_addon.version = '1.1.3'
 _addon.commands = {'mogmail', 'mm'}
 
 require('chat')
@@ -22,7 +22,7 @@ local defaults = {
         moved = true,
         watch = true,
     },
-    replies = false, -- answer tells from your phone
+    replies = true,  -- answer tells from your phone
     tap = true,      -- tapping a tell alert opens the iPhone shortcut
     words = '',     -- watch words, separated by |
 }
