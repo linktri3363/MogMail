@@ -42,17 +42,13 @@ It takes about five minutes. You need your phone and your PC.
    ```
    //lua load mogmail
    ```
-2. Enter the **exact same** topic name you used on your phone. Capital letters matter.
-   ```
-   //mm topic your-topic-name
-   ```
-3. Send yourself a test:
-   ```
-   //mm test
-   ```
-   Chat should say "Test sent, kupo!" and your phone should get an alert.
+2. Type `//mm` to open the settings window. It opens on the **Setup** tab.
+3. Click the box under **My ntfy topic**, type the **exact same** name you used on your phone, and press Enter. Capital letters matter.
+4. Next to **Send a test alert**, click **Send**. Your phone should get an alert.
 
-You only set the topic once. All alert types start turned on.
+Haven't picked a topic yet? Click **Make one** and MogMail makes a random name for you to enter in ntfy.
+
+You only set the topic once. All alert types start turned on. If you'd rather type commands, use `//mm topic your-topic-name` and `//mm test`.
 
 ### Part 4: Load it every time (optional)
 
@@ -75,6 +71,19 @@ MogMail saves your topic by itself in `data\topic.txt`. If you'd rather not type
 | "Set your topic first" | Run `//mm topic your-topic-name`. |
 | `//mm` does something else | Another addon, such as MountMuzzle, uses `//mm`. Use `//mogmail` instead. |
 | Nothing happens at all | Check the folder name from Part 2, then load the addon again. |
+
+## The settings window
+
+Type `//mm`, or click the gold **Mog** button. Drag the button to move it; it snaps to the other LinkUI addon buttons.
+
+| Tab | What's there |
+|---|---|
+| **Alerts** | Turn each alert on or off, combine repeats, and mark your spot |
+| **Replies** | Turn phone replies on or off, pick iPhone or Android, and see the setup steps for it |
+| **Watch words** | Add and remove chat text to watch for |
+| **Setup** | Your topic, a test alert, and the Mog button |
+
+Changes are saved right away. The top of the window shows whether alerts are on and whether MogMail is listening for replies. Your topic stays hidden until you click **Show**, so it won't end up in a stream or screenshot.
 
 ## Answer tells from your phone
 
@@ -100,9 +109,9 @@ If you used MogMail before version 1.1.3, it may have saved replies as off. Type
 
 7. Save it. Your phone will ask for permission the first time it runs.
 
-Now tap a tell alert. The shortcut opens, you speak, and your answer goes to the person who sent that tell.
+Now tap a tell alert. The shortcut opens and starts listening, you speak, and your answer goes to the person who sent that tell.
 
-**On Android:** open the topic in the ntfy app and send a message from there. Leave the title empty. Then run `//mm tap off`, because tapping to reply only works on iPhone.
+**On Android:** open the topic in the ntfy app and send a message from there. Leave the title empty. In the settings window, set **My phone** to **Android** on the Replies tab (or type `//mm phone android`), because tapping an alert to reply only works on iPhone.
 
 **If replies don't arrive,** type `//mm status`. **Reply connection** should say `listening`. If the shortcut itself says "The network connection was lost," open its **Headers** section and delete any blank rows.
 
@@ -133,6 +142,7 @@ Use `//mm` or `//mogmail`.
 
 | Command | What it does |
 |---|---|
+| `//mm` | Open or close the settings window |
 | `//mm topic <name>` | Set your ntfy topic |
 | `//mm topic show` | Show your topic in chat (careful if you're streaming) |
 | `//mm test` | Send a test alert |
@@ -144,6 +154,8 @@ Use `//mm` or `//mogmail`.
 | `//mm watch <text>` | Alert when chat contains this text |
 | `//mm unwatch <text>` / `all` | Stop watching for it |
 | `//mm replies on` / `off` | Answer tells from your phone (on by default) |
+| `//mm phone iphone` / `android` | Which phone you use |
+| `//mm button` / `button reset` | Show or hide the Mog button, or put it back in the row |
 | `//mm tap on` / `off` | Tapping a tell alert opens the iPhone shortcut (on by default) |
 | `//mm cooldown <seconds>` | Repeats inside this window arrive as one alert (default 15) |
 | `//mm status` | Show your settings |

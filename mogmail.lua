@@ -1,6 +1,6 @@
 _addon.name = 'MogMail'
 _addon.author = 'Linktri'
-_addon.version = '1.1.3'
+_addon.version = '1.2.0'
 _addon.commands = {'mogmail', 'mm'}
 
 require('chat')
@@ -9,6 +9,7 @@ local res = require('resources')
 local socket = require('socket')
 local net = require('net')
 local stream = require('stream')
+local panel = require('panel')
 
 local defaults = {
     enabled = true,
@@ -24,7 +25,13 @@ local defaults = {
     },
     replies = true,  -- answer tells from your phone
     tap = true,      -- tapping a tell alert opens the iPhone shortcut
-    words = '',     -- watch words, separated by |
+    phone = 'iphone', -- or 'android'
+    words = '|',    -- watch words, each after a | (an empty value would not load back as text)
+    panel = {
+        pos = {x = 300, y = 150},
+        show_button = true,
+        button = {x = -9999, y = -9999}, -- -9999 = end of the LinkUI button row
+    },
 }
 local settings = config.load(defaults)
 
@@ -114,6 +121,9 @@ local sender = net.new({
         elseif alert.test then
             say('Test sent, kupo! Check your phone.')
         end
+        if alert.test and panel.is_open() then
+            panel.message(ok and 'Test sent, kupo! Check your phone.' or 'The test did not go out: ' .. message)
+        end
     end,
 })
 
@@ -121,13 +131,16 @@ local sender = net.new({
 
 local function load_words()
     words = {}
-    for word in tostring(settings.words):gmatch('[^|]+') do
+    if type(settings.words) ~= 'string' then
+        settings.words = '|'
+    end
+    for word in settings.words:gmatch('[^|]+') do
         words[#words + 1] = word
     end
 end
 
 local function save_words()
-    settings.words = table.concat(words, '|')
+    settings.words = '|' .. table.concat(words, '|')
     save()
 end
 
@@ -198,7 +211,7 @@ local function flush(now)
             last_sent[key] = now
             pending[key] = nil
             local click
-            if settings.replies and settings.tap and held.kind == kinds.tell then
+            if settings.replies and settings.tap and settings.phone ~= 'android' and held.kind == kinds.tell then
                 click = SHORTCUT .. '&input=text&text=' .. (not held.mixed and held.from or '')
             end
             deliver(held.kind, held.lines, held.extra, {click = click})
@@ -496,6 +509,7 @@ windower.register_event('prerender', function()
         check_spot()
         flush(now)
         send_replies(now)
+        panel.refresh()
     end
     sender:tick(now)
     if replies_on() then
@@ -508,11 +522,139 @@ end)
 windower.register_event('logout', function()
     spot = nil
     forget_replies()
+    panel.close()
 end)
 
 windower.register_event('unload', function()
     sender:close()
     replies:close()
+end)
+
+------------------------------------------------------------------- actions
+-- Shared by the window and the typed commands. Each returns a line to show.
+
+local act = {}
+
+function act.info()
+    return {
+        topic = topic,
+        spot = spot,
+        words = words,
+        listening = replies.listening,
+        problem = replies.problem,
+    }
+end
+
+function act.enable(on)
+    settings.enabled = on
+    if not on then
+        pending = {}
+    end
+    save()
+    return on and 'Alerts are on, kupo!' or 'Alerts are off.'
+end
+
+function act.set_topic(name)
+    if not valid_topic(name) then
+        return 'Topics can only use letters, numbers, - and _, up to 64 characters.'
+    elseif save_topic(name) then
+        return 'Topic saved, kupo! Now send a test.'
+    end
+    return 'Kupo... could not write data/topic.txt. The topic will work until you reload.'
+end
+
+-- A name nobody can guess. The clocks, a memory address and the way you moved the
+-- mouse all feed it, so two people never get the same one.
+local noise = {0, 0}
+
+local function stir(text)
+    for i = 1, #text do
+        noise[1] = (noise[1] * 65599 + text:byte(i) + 1) % 4294967296
+        noise[2] = (noise[2] * 69069 + text:byte(i) + 1) % 4294967291
+    end
+end
+
+function act.new_topic()
+    local letters = 'abcdefghjkmnpqrstuvwxyz23456789' -- no lookalikes
+    local name = 'mogmail'
+    for i = 0, 19 do
+        stir(('%.6f %.6f %s'):format(socket.gettime(), os.clock(), tostring({})))
+        local pick = (math.floor(noise[1] / 65536) + math.floor(noise[2] / 65536)) % #letters + 1
+        name = name .. (i % 5 == 0 and '-' or '') .. letters:sub(pick, pick)
+    end
+    act.set_topic(name)
+    return 'Here is your new topic. Subscribe to it in ntfy, then send a test.'
+end
+
+function act.test()
+    if topic == '' then
+        return 'Set your topic first.'
+    end
+    deliver(kinds.zone, {'This is a test. Your mail is working!'}, 0, {test = true})
+    return 'Sending a test...'
+end
+
+function act.mark_spot()
+    local x, y = position()
+    if not x then
+        return 'Could not read your position. Try again in a moment.'
+    end
+    spot = {x = x, y = y, away = false}
+    return ('Spot marked. You will get an alert if you end up more than %d yalms away.'):format(settings.range)
+end
+
+function act.clear_spot()
+    spot = nil
+    return 'Spot cleared.'
+end
+
+function act.add_word(arg)
+    local text = clean(arg):lower():gsub('|', '')
+    if #text < 3 then
+        return 'Watch text needs at least 3 characters.'
+    end
+    for _, word in ipairs(words) do
+        if word == text then
+            return 'Already watching for "' .. text .. '".'
+        end
+    end
+    words[#words + 1] = text
+    save_words()
+    return 'Watching for "' .. text .. '".'
+end
+
+function act.remove_word(text)
+    for i, word in ipairs(words) do
+        if word == text then
+            table.remove(words, i)
+            save_words()
+            return 'No longer watching for "' .. text .. '".'
+        end
+    end
+    return 'That is not on your watch list.'
+end
+
+panel.init({settings = settings, save = save, act = act})
+
+windower.register_event('mouse', function(kind, x, y, delta, blocked)
+    if panel.is_open() then
+        stir(x .. ',' .. y .. ',' .. socket.gettime())
+    end
+    if blocked then
+        return
+    end
+    return panel.mouse(kind, x, y, delta)
+end)
+
+windower.register_event('keyboard', function(dik, down, flags, blocked)
+    if blocked then
+        return
+    end
+    return panel.keyboard(dik, down)
+end)
+
+windower.register_event('login', function()
+    coroutine.schedule(function() panel.button:refresh() end, 3)
 end)
 
 ------------------------------------------------------------------ commands
@@ -526,6 +668,7 @@ end
 function commands.help()
     say('Commands (//mm or //mogmail):')
     for _, line in ipairs({
+        '(nothing) - open or close the settings window',
         'topic <name> - set your ntfy topic (topic show displays it)',
         'test - send a test alert to your phone',
         'on | off - all alerts on or off',
@@ -534,7 +677,9 @@ function commands.help()
         'range <yalms> - how far you can drift from your spot',
         'watch <text> - alert when chat contains this text',
         'unwatch <text> | unwatch all - remove watch words',
-        'replies on/off - answer tells from your phone (setup is in the README)',
+        'replies on/off - answer tells from your phone (steps are in the window)',
+        'phone iphone | android - which phone you use',
+        'button | button reset - show or hide the One-Touch Button, or put it back in the row',
         'tap on/off - tapping a tell alert opens the iPhone shortcut',
         'cooldown <seconds> - combine repeats inside this window',
         'status - show your settings',
@@ -566,52 +711,53 @@ function commands.topic(name)
             or 'Topic is set. //mm topic show displays it.')
     elseif name:lower() == 'show' then
         say('Topic: ' .. (topic == '' and 'not set' or topic))
-    elseif not valid_topic(name) then
-        say('Topics can only use letters, numbers, - and _, up to 64 characters.')
     else
-        if save_topic(name) then
-            say('Topic saved, kupo! Try //mm test.')
-        else
-            say('Kupo... could not write data/topic.txt. The topic will work until you reload.')
-        end
+        say(act.set_topic(name))
     end
 end
 
 function commands.test()
-    if topic == '' then
-        say('Set your topic first: //mm topic <name>')
-        return
-    end
-    say('Sending a test...')
-    deliver(kinds.zone, {'This is a test. Your mail is working!'}, 0, {test = true})
+    say(act.test())
 end
 
 function commands.on()
-    settings.enabled = true
-    save()
-    say('Alerts are on, kupo!')
+    say(act.enable(true))
 end
 
 function commands.off()
-    settings.enabled = false
-    pending = {}
-    save()
-    say('Alerts are off.')
+    say(act.enable(false))
 end
 
 function commands.spot(arg)
-    if arg:lower() == 'clear' then
-        spot = nil
-        say('Spot cleared.')
-        return
+    say(arg:lower() == 'clear' and act.clear_spot() or act.mark_spot())
+end
+
+function commands.ui()
+    panel.toggle()
+end
+commands.config = commands.ui
+
+function commands.button(arg)
+    if arg:lower() == 'reset' then
+        settings.panel.show_button = true
+        panel.button:refresh()
+        panel.button:reset()
+    else
+        settings.panel.show_button = not settings.panel.show_button
+        save()
+        panel.button:refresh()
     end
-    local x, y = position()
-    if not x then
-        say('Could not read your position. Try again in a moment.')
-        return
+    say('One-Touch Button: ' .. on_off(settings.panel.show_button))
+end
+
+function commands.phone(arg)
+    arg = arg:lower()
+    if arg == 'iphone' or arg == 'android' then
+        settings.phone = arg
+        save()
     end
-    spot = {x = x, y = y, away = false}
-    say(('Spot marked. You will get an alert if you end up more than %d yalms away.'):format(settings.range))
+    say('Your phone: ' .. (settings.phone == 'android' and 'Android' or 'iPhone')
+        .. '. Change it with //mm phone iphone or //mm phone android.')
 end
 
 local function set_number(key, label, low, high)
@@ -663,36 +809,11 @@ function commands.unwatch(arg)
         say('All watch words removed.')
         return
     end
-    for i, word in ipairs(words) do
-        if word == text then
-            table.remove(words, i)
-            save_words()
-            say('No longer watching for "' .. text .. '".')
-            return
-        end
-    end
-    say('That is not on your watch list. See //mm status.')
-end
-
-local function add_word(arg)
-    local text = clean(arg):lower():gsub('|', '')
-    if #text < 3 then
-        say('Watch text needs at least 3 characters.')
-        return
-    end
-    for _, word in ipairs(words) do
-        if word == text then
-            say('Already watching for "' .. text .. '".')
-            return
-        end
-    end
-    words[#words + 1] = text
-    save_words()
-    say('Watching for "' .. text .. '".')
+    say(act.remove_word(text))
 end
 
 windower.register_event('addon command', function(command, ...)
-    command = (command or 'help'):lower()
+    command = (command or 'ui'):lower()
     local arg = table.concat({...}, ' ')
     local switch = arg:lower()
     if kinds[command] and (switch == 'on' or switch == 'off') then
@@ -700,7 +821,7 @@ windower.register_event('addon command', function(command, ...)
         save()
         say(kinds[command].label .. ': ' .. switch)
     elseif command == 'watch' and arg ~= '' then
-        add_word(arg)
+        say(act.add_word(arg))
     elseif kinds[command] then
         say(kinds[command].label .. ': ' .. on_off(settings.alerts[command]))
     elseif commands[command] then
@@ -708,11 +829,12 @@ windower.register_event('addon command', function(command, ...)
     else
         say('Unknown command. Try //mm help.')
     end
+    panel.rebuild()
 end)
 
 load_words()
 load_topic()
 sender:resolve()
 if topic == '' then
-    say('Kupo! Set your ntfy topic with //mm topic <name>, then try //mm test.')
+    say('Kupo! Type //mm to set up your phone.')
 end
