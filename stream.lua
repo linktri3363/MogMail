@@ -10,8 +10,12 @@ local CONNECT_TIMEOUT = 15
 local QUIET_TIMEOUT = 150   -- ntfy sends keepalives, so longer silence means a dead line
 local MAX_BUFFER = 65536
 
-function stream.new(link, on_message)
-    return setmetatable({link = link, on_message = on_message, retry_at = 0, failures = 0}, stream)
+-- on_state(listening, problem) runs when a connection opens or fails.
+function stream.new(link, on_message, on_state)
+    return setmetatable({
+        link = link, on_message = on_message, on_state = on_state or function() end,
+        retry_at = 0, failures = 0,
+    }, stream)
 end
 
 ------------------------------------------------------------------ small JSON
@@ -114,19 +118,22 @@ function stream:close()
         net.close_job(self.job)
         self.job = nil
     end
+    self.listening = false
 end
 
 -- Forget everything, for a new topic or a new character.
 function stream:reset()
     self:close()
     self.topic, self.since, self.last_time = nil, nil, nil
-    self.retry_at, self.failures = 0, 0
+    self.retry_at, self.failures, self.problem = 0, 0, nil
 end
 
-function stream:fail(now, wait)
+function stream:fail(now, problem, wait)
     self:close()
     self.failures = self.failures + 1
     self.retry_at = now + (wait or math.min(60, 5 * 2 ^ math.min(self.failures - 1, 4)))
+    self.problem = tostring(problem)
+    self.on_state(false, self.problem, self.failures)
 end
 
 function stream:line(text)
@@ -138,6 +145,8 @@ function stream:line(text)
         self.failures = 0
         self.offset = event.time - os.time() -- ntfy's clock compared to ours
         self.since = self.since or tostring(event.time)
+        self.listening, self.problem = true, nil
+        self.on_state(true)
     elseif event.event == 'message' and event.id ~= self.since then
         self.since = event.id
         event.age = os.time() + (self.offset or 0) - event.time
@@ -224,11 +233,11 @@ function stream:tick(now, topic)
     end
 
     if job.step ~= 'receive' then
-        local ok = net.step(self.link, job)
+        local ok, err = net.step(self.link, job)
         if not ok or now > job.deadline then
-            self:fail(now)
+            self:fail(now, err or 'timed out during ' .. job.step)
         elseif job.step == 'receive' then
-            job.deadline = now + QUIET_TIMEOUT
+            job.deadline = now + CONNECT_TIMEOUT -- until ntfy says the topic is open
         end
         return
     end
@@ -236,19 +245,25 @@ function stream:tick(now, topic)
     local data, err, partial = job.conn:receive(4096)
     data = data or partial or ''
     if data ~= '' then
-        job.deadline = now + QUIET_TIMEOUT
         job.raw = job.raw .. data
         local ok = parse(self, job)
         if self.job ~= job then
             return
         end
+        if self.listening then
+            job.deadline = now + QUIET_TIMEOUT
+        end
         if not ok or #job.raw + #job.text > MAX_BUFFER then
-            self:fail(now, job.status ~= 200 and 60 or nil)
+            self:fail(now, job.status ~= 200 and 'ntfy answered with error ' .. tostring(job.status)
+                or 'ntfy closed the connection', job.status ~= 200 and 60 or nil)
             return
         end
     end
-    if (err and not net.waiting(err)) or now > job.deadline then
-        self:fail(now)
+    if err and not net.waiting(err) then
+        self:fail(now, err)
+    elseif now > job.deadline then
+        self:fail(now, self.listening and 'ntfy went quiet'
+            or 'connected, but ntfy never answered. Security software may be holding the connection')
     end
 end
 

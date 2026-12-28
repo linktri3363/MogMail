@@ -108,6 +108,8 @@ Now tap a tell alert. The shortcut opens, you speak, and your answer goes to the
 
 **On Android:** open the topic in the ntfy app and send a message from there. Leave the title empty. Then run `//mm tap off`, because tapping to reply only works on iPhone.
 
+**If replies don't arrive,** type `//mm status`. **Reply connection** should say `listening`. If the shortcut itself says "The network connection was lost," open its **Headers** section and delete any blank rows.
+
 **Who gets the reply**
 
 - Tapping an alert answers the person in that alert.

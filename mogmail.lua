@@ -1,6 +1,6 @@
 _addon.name = 'MogMail'
 _addon.author = 'Linktri'
-_addon.version = '1.1.1'
+_addon.version = '1.1.2'
 _addon.commands = {'mogmail', 'mm'}
 
 require('chat')
@@ -354,10 +354,23 @@ local function on_message(event)
     end
 end
 
-local replies = stream.new(sender, on_message)
+local announced -- last thing said about the connection, so it is said once
+
+local replies = stream.new(sender, on_message, function(listening, problem, failures)
+    if listening then
+        if announced ~= 'on' then
+            announced = 'on'
+            say('Listening for replies from your phone, kupo!')
+        end
+    elseif failures >= 2 and announced ~= problem then
+        announced = problem
+        say('Kupo... not hearing replies from your phone (' .. problem .. '). Still trying.')
+    end
+end)
 
 local function forget_replies()
     replies:reset()
+    announced = nil
     recent, routes, newest, outbox = {}, {}, nil, {}
 end
 
@@ -531,7 +544,7 @@ function commands.help()
 end
 
 function commands.status()
-    say('Alerts are ' .. on_off(settings.enabled) .. '. Topic is '
+    say('Version ' .. _addon.version .. '. Alerts are ' .. on_off(settings.enabled) .. '. Topic is '
         .. (topic == '' and 'NOT set.' or 'set.'))
     for _, kind in ipairs(KINDS) do
         windower.add_to_chat(207, ('  %s: %s'):format(kind.label, on_off(settings.alerts[kind.name])))
@@ -540,6 +553,10 @@ function commands.status()
         spot and 'marked' or 'not marked', settings.range, settings.cooldown))
     windower.add_to_chat(207, ('  Phone replies: %s. Tap to reply: %s.'):format(
         on_off(settings.replies), on_off(settings.tap)))
+    if settings.replies then
+        windower.add_to_chat(207, '  Reply connection: ' .. (replies.listening and 'listening'
+            or replies.problem or (replies.job and 'connecting...') or 'not started'))
+    end
     windower.add_to_chat(207, '  Watching for: ' .. (#words > 0 and table.concat(words, ', ') or 'nothing'))
 end
 
