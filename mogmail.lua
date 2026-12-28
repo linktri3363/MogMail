@@ -1,6 +1,6 @@
 _addon.name = 'MogMail'
 _addon.author = 'Linktri'
-_addon.version = '1.1.0'
+_addon.version = '1.1.1'
 _addon.commands = {'mogmail', 'mm'}
 
 require('chat')
@@ -304,6 +304,13 @@ local function on_message(event)
     local name, text = message:match('^%s*@(%a+)[:,]?%s+(.+)$')
     if not name then
         name, text = message:match('^%s*(%a+):%s+(.+)$')
+    end
+    if not name then
+        -- Forgive stray spacing around the colon, but only for someone we know.
+        local who, rest = message:match('^%s*(%a+)%s*:%s*(.+)$')
+        if who and (routes[who:lower()] or recent[who:lower()]) then
+            name, text = who, rest
+        end
     end
     if not name then
         text = message:gsub('^%s*:%s*', '')
