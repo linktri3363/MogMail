@@ -1,12 +1,12 @@
 -- MogMail: the settings window (//mm), built on LinkUI like Linktri's other addons.
--- Four tabs: Alerts, Replies, Watch words, Setup. Changes apply right away and are saved.
+-- Five tabs: Alerts, Replies, Watch words, Discord, Setup. Changes apply right away and are saved.
 -- The gold "Mog" One-Touch Button opens and closes it.
 
 local ui = require('linkui')
 
 local Panel = {}
 
-local W, PAD, GAP, ROW_H, TITLE_H = 460, 8, 3, 20, 22
+local W, PAD, GAP, ROW_H, TITLE_H = 500, 8, 3, 20, 22
 local TAB_H, STATUS_H, HELP_H = 22, 54, 36
 local CTRL_W = 150
 local LABEL_W = W - 2 * PAD - CTRL_W - 6
@@ -21,7 +21,7 @@ local WORDS_SHOWN = 10
 local C = ui.palette({on = {255, 52, 96, 64}, off = {255, 46, 50, 60}, section = {255, 24, 30, 42}})
 local WHITE, DIM, GOLD, GREEN, RED = ui.WHITE, ui.DIM, ui.GOLD, ui.GREEN, ui.RED
 
-local TABS = {'Alerts', 'Replies', 'Watch words', 'Setup'}
+local TABS = {'Alerts', 'Replies', 'Watch words', 'Discord', 'Setup'}
 local PHONES = {iphone = 'iPhone', android = 'Android'}
 
 local settings, save, act
@@ -74,13 +74,22 @@ local PHONE_STEPS = {
     DIM .. 'Your topic is like a password. Anyone who has it can read your alerts and answer your tells.',
 }
 
+local DISCORD_STEPS = {
+    '1. On your PC, point at the channel in Discord and click its gear (' .. GOLD .. 'Edit Channel' .. WHITE .. ').',
+    '2. Open ' .. GOLD .. 'Integrations' .. WHITE .. ', then ' .. GOLD .. 'Webhooks' .. WHITE .. ', and make a new one.',
+    '3. Click ' .. GOLD .. 'Copy Webhook URL' .. WHITE .. ', then click Paste above.',
+    '4. Send a test, then turn the log on.',
+    'Only one person should run the log, or every line posts twice.',
+    DIM .. 'The link is like a password. Anyone who has it can post in that channel.',
+}
+
 local function rows()
     if state.tab == 'Alerts' then
         return {
             {t = 'header', label = 'Send to my phone'},
             {t = 'bool', label = 'All alerts', get = function() return settings.enabled end,
              set = function(v) act.enable(v) end,
-             help = 'The main switch. Off stops every alert and phone reply, handy while you are at the keyboard.'},
+             help = 'The main switch. Off stops every alert and phone reply, handy while you are at the keyboard. The Discord log is separate.'},
             alert_row('tell', 'Tells', 'Someone sends you a tell. Phone replies need this on.'),
             alert_row('death', 'Death', 'You were knocked out.'),
             alert_row('invite', 'Party invites', 'Someone invites you to a party.'),
@@ -125,6 +134,26 @@ local function rows()
              help = 'At least 3 letters. Capital letters do not matter. Esc cancels.'},
             {t = 'header', label = 'Watching for'},
             {t = 'words'},
+        }
+    elseif state.tab == 'Discord' then
+        return {
+            {t = 'bool', label = 'Log linkshell chat to Discord', get = function() return act.log_info().on end,
+             set = function(v) Panel.message(act.log_enable(v)) end,
+             help = 'Copies linkshell 1 chat to your channel while you are logged in. Tells and alerts never go there.'},
+            {t = 'button', label = 'Linkshell to log',
+             text = function() local i = act.log_info(); return i.bound and ui.short(i.shell, 17) or 'Use current' end,
+             set = function() Panel.message(act.log_bind()) end,
+             help = 'Click to use the linkshell 1 and character you are on now. No other linkshell or character is ever logged.'},
+            {t = 'button', label = 'Discord webhook link',
+             text = function() return act.log_info().linked and 'Saved (replace)' or 'Paste' end,
+             set = function() Panel.message(act.log_paste()) end,
+             help = 'Copy the link in Discord first, then click here. It is never shown on screen.'},
+            {t = 'button', label = 'Post a test message', text = 'Post', set = function() Panel.message(act.log_test()) end,
+             help = 'Puts one short message in the channel. Everyone in the channel can see it.'},
+            {t = 'button', label = 'Remove the link', text = 'Remove', set = function() Panel.message(act.log_forget()) end,
+             help = 'Turns the log off and deletes the saved link from this PC.'},
+            {t = 'header', label = 'Set up Discord (once)'},
+            {t = 'steps', lines = DISCORD_STEPS},
         }
     end
     return {
@@ -250,7 +279,19 @@ local function topic_text(topic)
     return WHITE .. string.rep('*', 12) .. DIM .. '  (hidden, click to change)'
 end
 
+local MOODS = {good = GREEN, bad = RED, wait = GOLD, idle = DIM}
+
+local function log_status()
+    local info = act.log_info()
+    return DIM .. 'Log:       ' .. MOODS[info.mood] .. ui.short(info.text, 48)
+        .. '\n' .. DIM .. 'Linkshell: ' .. (info.bound and WHITE .. info.shell .. DIM .. ' on ' .. WHITE .. info.character or 'not picked yet')
+        .. '\n' .. DIM .. 'Waiting:   ' .. WHITE .. info.waiting .. DIM .. (info.waiting == 1 and ' line' or ' lines')
+end
+
 local function status_text()
+    if state.tab == 'Discord' then
+        return log_status()
+    end
     local info = act.info()
     local one = DIM .. 'Alerts:  ' .. (info.topic == '' and RED .. 'no topic yet, see the Setup tab'
         or settings.enabled and GREEN .. 'on' or GOLD .. 'off')
@@ -286,7 +327,7 @@ build = function()
     win:add('title', 0, 0, W, TITLE_H, {color = C.bar, text = GOLD .. 'MogMail' .. DIM .. '   drag this bar to move'})
     win:add('close', W - 24, 2, 22, TITLE_H - 4, {text = 'X', text_dy = 1, on_click = function() Panel.close() end})
 
-    local tab_w = math.floor((W - 2 * PAD - 3 * GAP) / #TABS)
+    local tab_w = math.floor((W - 2 * PAD - (#TABS - 1) * GAP) / #TABS)
     for i, name in ipairs(TABS) do
         win:add('tab:' .. name, PAD + (i - 1) * (tab_w + GAP), Y_TABS, i == #TABS and W - 2 * PAD - (i - 1) * (tab_w + GAP) or tab_w, TAB_H,
             {text = name, center = true, on_click = function() Panel.tab(name) end})
@@ -513,7 +554,8 @@ function Panel.keyboard(dik, down)
     return used
 end
 
--- ctx: settings, save(), act (info, enable, set_topic, new_topic, test, mark_spot, clear_spot, add_word, remove_word)
+-- ctx: settings, save(), act (info, enable, set_topic, new_topic, test, mark_spot, clear_spot, add_word, remove_word,
+-- log_info, log_enable, log_bind, log_paste, log_test, log_forget)
 function Panel.init(ctx)
     settings, save, act = ctx.settings, ctx.save, ctx.act
     Panel.button = ui.launcher{

@@ -6,7 +6,7 @@
 
 *Kupo! You've got mail.*
 
-A Windower 4 addon for FFXI that sends push notifications to your phone, using the free [ntfy](https://ntfy.sh) app. You can answer tells from your phone, too.
+A Windower 4 addon for FFXI that sends push notifications to your phone, using the free [ntfy](https://ntfy.sh) app. You can answer tells from your phone, too, and keep a running log of your linkshell's chat in a Discord channel.
 
 ## What it can tell you
 
@@ -85,6 +85,7 @@ Type `//mm`, or click the gold **Mog** button. Drag the button to move it; it sn
 | **Alerts** | Turn each alert on or off, combine repeats, and mark your spot |
 | **Replies** | Turn phone replies on or off, pick iPhone or Android, and see the setup steps for it |
 | **Watch words** | Add and remove chat text to watch for |
+| **Discord** | Log linkshell chat to a Discord channel |
 | **Setup** | Your topic, a test alert, and the Mog button |
 
 Changes are saved right away. The top of the window shows whether alerts are on and whether MogMail is listening for replies. Your topic stays hidden until you click **Show**, so it won't end up in a stream or screenshot.
@@ -134,6 +135,31 @@ Now tap a tell alert. The shortcut opens and starts listening, you speak, and yo
 - Replies use the same topic as your alerts. **Anyone who knows your topic name could send tells as you** to those people, so keep it private. If it gets out, change it with `//mm topic`.
 - `//mm off` stops replies too.
 
+## Log linkshell chat to Discord
+
+MogMail can copy your linkshell's chat into a Discord channel as it happens. This is off by default, and it doesn't need ntfy or a phone.
+
+You need permission to manage webhooks in that Discord server.
+
+1. Make a text channel for the log. To keep it read-only, turn off **Send Messages** for everyone in its permissions.
+2. Open the channel's settings (the gear), then **Integrations > Webhooks**, and make a new webhook.
+3. Click **Copy Webhook URL**.
+4. In game, equip the linkshell in your main slot (linkshell 1). Type `//mm`, open the **Discord** tab, and click **Paste**.
+5. Click **Post** to send a test. Everyone in the channel will see it.
+6. Turn on **Log linkshell chat to Discord**.
+
+**What to know**
+
+- It logs one linkshell on one character, the ones you were on when you turned it on. Switch linkshells or characters and it waits, so another linkshell's chat can't end up in the channel. To change which one it follows, click **Linkshell to log**.
+- Only linkshell 1 chat is copied. Tells, party chat and phone alerts never go to Discord.
+- It only hears chat while you're logged in with MogMail loaded.
+- **Only one person should run it per channel,** or every line posts more than once.
+- Lines are posted in small groups every few seconds, without notification sounds. Times show in each reader's own time zone, and `@everyone` in chat won't ping anyone.
+- If Discord can't be reached, MogMail holds up to 500 lines and keeps trying.
+- `//mm off` stops phone alerts, not the log. Use `//mm log off`.
+- **Treat the webhook link like a password.** Anyone who has it can post in the channel. If it gets out, delete the webhook in Discord and make a new one.
+- Tell your linkshell members their chat is being saved, and do that on Discord, not in game.
+
 ## Using it
 
 - Before you step away, type `//mm spot` to get an alert if you're moved from where you're standing.
@@ -161,6 +187,11 @@ Use `//mm` or `//mogmail`.
 | `//mm phone iphone` / `android` | Which phone you use |
 | `//mm button` / `button reset` | Show or hide the Mog button, or put it back in the row |
 | `//mm tap on` / `off` | Tapping a tell alert opens the iPhone shortcut (on by default) |
+| `//mm log on` / `off` | Copy linkshell chat to Discord (off by default) |
+| `//mm log paste` | Save the webhook link from your clipboard |
+| `//mm log test` | Post a test message in the channel |
+| `//mm log here` | Follow the linkshell and character you're on now |
+| `//mm log forget` | Turn the log off and delete the saved link |
 | `//mm cooldown <seconds>` | Repeats inside this window arrive as one alert (default 15) |
 | `//mm status` | Show your settings |
 
@@ -169,8 +200,8 @@ Use `//mm` or `//mogmail`.
 - **It can't report a crash or disconnect.** The addon stops when the game does.
 - Your spot is forgotten when you zone or log out.
 - Settings and the topic are shared by all your characters. Each alert's title says which character it came from.
-- Alerts are sent in the background, so the game doesn't wait on the network. The one exception is looking up ntfy's address, which happens when the addon loads and, if a connection failed, the next time you zone.
+- Alerts are sent in the background, so the game doesn't wait on the network. The one exception is looking up the address of ntfy (and Discord, if you use the log), which happens when the addon loads or you first turn the log on and, if a connection failed, the next time you zone.
 - Alerts travel encrypted, but the addon doesn't check the server's certificate, and ntfy.sh can see what you send. Don't rely on it for anything secret.
 - ntfy.sh limits how many free alerts you can send. If you hit the limit, MogMail says so in chat.
 - MountMuzzle also uses `//mm`. If you run both, use `//mogmail` instead.
-- Your topic (`data\topic.txt`) and settings (`data\settings.xml`) stay on your PC. Git ignores the whole `data` folder, so each user has their own and updates won't overwrite them.
+- Your topic (`data\topic.txt`), Discord link (`data\discord.txt`) and settings (`data\settings.xml`) stay on your PC. Git ignores the whole `data` folder, so each user has their own and updates won't overwrite them.

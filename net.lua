@@ -18,6 +18,7 @@ function net.new(options)
     return setmetatable({
         host = options.host or 'ntfy.sh',
         port = options.port or 443,
+        attempts = options.attempts or MAX_ATTEMPTS,
         on_result = options.on_result or function() end,
         queue = {},
     }, net)
@@ -60,6 +61,17 @@ function net:push(alert)
         }, '\r\n'),
     }
     return true
+end
+
+-- Any other POST. on_result gets `info` back.
+function net:request(path, headers, body, info)
+    local lines = {'POST ' .. path .. ' HTTP/1.1', 'Host: ' .. self.host}
+    for _, line in ipairs(headers) do
+        lines[#lines + 1] = line
+    end
+    lines[#lines + 1] = 'Content-Length: ' .. #body
+    lines[#lines + 1] = 'Connection: close\r\n\r\n' .. body
+    self.queue[#self.queue + 1] = {attempts = 0, alert = info, data = table.concat(lines, '\r\n')}
 end
 
 -- Older LuaSec builds only know the version-specific protocol names.
@@ -158,7 +170,11 @@ function steps.receive(self, job)
     local status = job.reply:match('^HTTP/%d%.%d (%d%d%d)')
     if status then
         job.status = tonumber(status)
-        job.step = 'done'
+        -- When told to slow down, read on to learn for how long.
+        if job.status ~= 429 or job.reply:find('\r\n\r\n', 1, true) or not data and not waiting(err) then
+            job.retry_after = tonumber(job.reply:lower():match('\r\nretry%-after: *([%d%.]+)'))
+            job.step = 'done'
+        end
     elseif not data and not waiting(err) then
         return nil, err
     end
@@ -190,7 +206,7 @@ end
 function net:finish(ok, message)
     local job = table.remove(self.queue, 1)
     close(job)
-    self.on_result(ok, message, job.alert)
+    self.on_result(ok, message, job.alert, job.status, job.retry_after)
 end
 
 -- Call every frame.
@@ -214,16 +230,16 @@ function net:tick(now)
         close(job)
         job.step = nil
         self.stale = true
-        if job.attempts >= MAX_ATTEMPTS then
+        if job.attempts >= self.attempts then
             self:finish(false, tostring(err))
         end
     elseif job.step == 'done' then
         if job.status >= 200 and job.status < 300 then
             self:finish(true)
         elseif job.status == 429 then
-            self:finish(false, 'ntfy says too many alerts, try again later')
+            self:finish(false, 'the server says too many messages, try again later')
         else
-            self:finish(false, 'ntfy answered with error ' .. job.status)
+            self:finish(false, self.host .. ' answered with error ' .. job.status)
         end
     end
 end

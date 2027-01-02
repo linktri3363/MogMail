@@ -1,6 +1,6 @@
 _addon.name = 'MogMail'
 _addon.author = 'Linktri'
-_addon.version = '1.2.0'
+_addon.version = '1.3.0'
 _addon.commands = {'mogmail', 'mm'}
 
 require('chat')
@@ -9,6 +9,7 @@ local res = require('resources')
 local socket = require('socket')
 local net = require('net')
 local stream = require('stream')
+local lslog = require('lslog')
 local panel = require('panel')
 
 local defaults = {
@@ -27,6 +28,11 @@ local defaults = {
     tap = true,      -- tapping a tell alert opens the iPhone shortcut
     phone = 'iphone', -- or 'android'
     words = '|',    -- watch words, each after a | (an empty value would not load back as text)
+    lslog = {        -- linkshell chat to a Discord channel
+        enabled = false,
+        character = '-',
+        shell = '-',
+    },
     panel = {
         pos = {x = 300, y = 150},
         show_button = true,
@@ -161,6 +167,21 @@ local function shorten(text, limit)
     end
     return text:sub(1, limit) .. '...'
 end
+
+------------------------------------------------------------- linkshell log
+
+windower.create_dir(windower.addon_path .. 'data')
+local log = lslog.new({
+    settings = settings.lslog, save = save, say = say, clean = clean, shorten = shorten,
+    path = windower.addon_path .. 'data/discord.txt', -- git ignores it, like the topic
+    host = lslog.test_host, port = lslog.test_port,
+    on_test = function(text)
+        say(text)
+        if panel.is_open() then
+            panel.message(text)
+        end
+    end,
+})
 
 -------------------------------------------------------------------- alerts
 
@@ -475,11 +496,13 @@ windower.register_event('zone change', function(new, old)
     if sender.stale then
         sender:resolve() -- hidden by the loading screen
     end
+    log:zoned()
     local zone = res.zones[new]
     alert('zone', 'You are now in ' .. (zone and zone.en or 'a new zone') .. '.')
 end)
 
 windower.register_event('incoming text', function(original, modified, mode)
+    log:incoming(original, mode)
     if outbox[1] and outbox[1].sent > 0 and original:lower():find('tell was not received', 1, true) then
         outbox[1].failed = true
     end
@@ -512,6 +535,7 @@ windower.register_event('prerender', function()
         panel.refresh()
     end
     sender:tick(now)
+    log:tick(now)
     if replies_on() then
         replies:tick(now, topic)
     elseif replies.topic then
@@ -527,6 +551,7 @@ end)
 
 windower.register_event('unload', function()
     sender:close()
+    log:close()
     replies:close()
 end)
 
@@ -543,6 +568,46 @@ function act.info()
         listening = replies.listening,
         problem = replies.problem,
     }
+end
+
+function act.log_info()
+    local text, mood = log:state()
+    return {
+        on = settings.lslog.enabled,
+        linked = log.target ~= nil,
+        bound = log:is_bound(),
+        character = settings.lslog.character,
+        shell = settings.lslog.shell,
+        waiting = #log.lines,
+        text = text,
+        mood = mood,
+    }
+end
+
+function act.log_enable(on)
+    return log:enable(on)
+end
+
+function act.log_bind()
+    local _, message = log:bind()
+    return message
+end
+
+function act.log_test()
+    return log:test()
+end
+
+function act.log_forget()
+    return log:forget_link()
+end
+
+-- The link is too long to type in game, so it comes from the clipboard.
+function act.log_paste()
+    local ok, text = pcall(windower.get_from_clipboard)
+    if not ok or type(text) ~= 'string' then
+        return 'There is no text on your clipboard. In Discord, click Copy Webhook URL first.'
+    end
+    return log:set_link(text)
 end
 
 function act.enable(on)
@@ -681,6 +746,8 @@ function commands.help()
         'phone iphone | android - which phone you use',
         'button | button reset - show or hide the One-Touch Button, or put it back in the row',
         'tap on/off - tapping a tell alert opens the iPhone shortcut',
+        'log on/off - copy linkshell chat to a Discord channel (steps are in the window)',
+        'log paste | test | here | forget - set the Discord link, try it, pick the linkshell, remove the link',
         'cooldown <seconds> - combine repeats inside this window',
         'status - show your settings',
     }) do
@@ -702,6 +769,9 @@ function commands.status()
         windower.add_to_chat(207, '  Reply connection: ' .. (replies.listening and 'listening'
             or replies.problem or (replies.job and 'connecting...') or 'not started'))
     end
+    local info = act.log_info()
+    windower.add_to_chat(207, '  Linkshell log: ' .. info.text
+        .. (info.bound and (' (' .. info.shell .. ' on ' .. info.character .. ')') or ''))
     windower.add_to_chat(207, '  Watching for: ' .. (#words > 0 and table.concat(words, ', ') or 'nothing'))
 end
 
@@ -791,6 +861,23 @@ function commands.replies(arg)
     end
 end
 commands.reply = commands.replies
+
+function commands.log(arg)
+    arg = arg:lower()
+    if arg == 'on' or arg == 'off' then
+        say(act.log_enable(arg == 'on'))
+    elseif arg == 'paste' then
+        say(act.log_paste())
+    elseif arg == 'test' then
+        say(act.log_test())
+    elseif arg == 'here' then
+        say(act.log_bind())
+    elseif arg == 'forget' then
+        say(act.log_forget())
+    else
+        say('Linkshell log: ' .. act.log_info().text .. '. Use //mm log on, off, paste, test, here or forget.')
+    end
+end
 
 function commands.tap(arg)
     arg = arg:lower()
